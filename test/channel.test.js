@@ -2,7 +2,9 @@ const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert');
 const promisify = require('node:util').promisify;
 const Channel = require('../lib/channel').Channel;
+const CallbackChannel = require('../lib/callback_model').Channel;
 const CallbackConfirmChannel = require('../lib/callback_model').ConfirmChannel;
+const PromiseChannel = require('../lib/channel_model').Channel;
 const PromiseConfirmChannel = require('../lib/channel_model').ConfirmChannel;
 const Connection = require('../lib/connection').Connection;
 const util = require('./lib/util');
@@ -30,7 +32,7 @@ function baseChannelTest(client, server) {
     pair.server.read(8); // discard the protocol header
     util.runServer(pair.server, (send, wait) => {
       handshake(send, wait).then(() => {
-        server(send, wait, decrementLatch);
+        server(send, wait, decrementLatch, pair.server);
       }, decrementLatch);
     });
   };
@@ -180,6 +182,86 @@ describe('Channel', () => {
       wait(defs.ChannelClose)()
       .then(() => send(defs.ChannelCloseOk, {}, ch))
       .then(cb);
+    }));
+
+    const closeApis = [
+      {
+        name: 'promise API',
+        Channel: PromiseChannel,
+        open: (ch) => ch.open(),
+        close: (ch) => ch.close(),
+      },
+      {
+        name: 'callback API',
+        Channel: CallbackChannel,
+        open: (ch) => promisify(ch.open.bind(ch))(),
+        close: (ch) => promisify(ch.close.bind(ch))(),
+      },
+    ];
+
+    closeApis.forEach(({ name, Channel, open, close }) => {
+      it(`${name} close completes when the connection is lost before the CloseOk`, baseChannelTest((c, cb) => {
+        c.on('error', () => {});
+        const ch = new Channel(c);
+        open(ch)
+          .then(() => close(ch))
+          .then(() => cb(), cb);
+      }, (send, wait, cb, socket) => {
+        channel_handshake(send, wait)
+          .then(wait(defs.ChannelClose))
+          .then(() => socket.end())
+          .then(() => cb(), cb);
+      }));
+
+      it(`${name} close completes when the server closes the connection before the CloseOk`, baseChannelTest((c, cb) => {
+        c.on('error', () => {});
+        const ch = new Channel(c);
+        open(ch)
+          .then(() => close(ch))
+          .then(() => cb(), cb);
+      }, (send, wait, cb) => {
+        channel_handshake(send, wait)
+          .then(wait(defs.ChannelClose))
+          .then(() => send(defs.ConnectionClose, {
+            replyText: 'Got there first',
+            replyCode: defs.constants.CONNECTION_FORCED,
+            classId: 0,
+            methodId: 0,
+          }, 0))
+          .then(wait(defs.ConnectionCloseOk))
+          .then(() => cb(), cb);
+      }));
+
+      it(`${name} close completes when the connection is closed before the CloseOk`, baseChannelTest((c, cb) => {
+        const ch = new Channel(c);
+        open(ch)
+          .then(() => {
+            const closed = close(ch);
+            c.close();
+            return closed;
+          })
+          .then(() => cb(), cb);
+      }, (send, wait, cb) => {
+        channel_handshake(send, wait)
+          .then(wait(defs.ConnectionClose))
+          .then(() => send(defs.ConnectionCloseOk, {}, 0))
+          .then(() => cb(), cb);
+      }));
+    });
+
+    it('channel error is emitted when the connection is lost before the CloseOk', baseChannelTest((c, cb) => {
+      const expectedErr = new Error('user delivery handler explodes');
+      c.on('error', () => {});
+      const ch = new Channel(c);
+      ch.on('error', (err) => completes(() => assert.strictEqual(err, expectedErr), cb));
+      ch.on('delivery', () => { throw expectedErr; });
+      open(ch);
+    }, (send, wait, cb, socket) => {
+      channel_handshake(send, wait)
+        .then((ch) => send(defs.BasicDeliver, DELIVER_FIELDS, ch, Buffer.from('hello')))
+        .then(wait(defs.ChannelClose))
+        .then(() => socket.end())
+        .then(() => cb(), cb);
     }));
   });
 
@@ -898,6 +980,84 @@ describe('Channel', () => {
       wait(defs.ChannelClose)()
         .then(() => send(defs.ChannelCloseOk, {}, ch))
         .then(cb, cb);
+    }));
+
+    function connectionLostBeforeCloseOk(send, wait, cb, socket) {
+      channel_handshake(send, wait)
+        .then(wait(defs.ChannelClose))
+        .then(() => socket.end())
+        .then(() => cb(), cb);
+    }
+
+    it('connection reports a channel close callback that throws as the connection is lost, and still closes', baseChannelTest((c, cb) => {
+      const expectedErr = new Error('user close callback explodes');
+      const decrementLatch = latch(3, cb);
+      c.on('error', (err) => { if (err === expectedErr) decrementLatch(); });
+      c.on('close', () => decrementLatch());
+      const ch = new CallbackChannel(c);
+      ch.on('close', () => decrementLatch());
+      ch.open(() => ch.close(() => { throw expectedErr; }));
+    }, connectionLostBeforeCloseOk));
+
+    it('connection reports a channel error with no listener as the connection is lost, and still closes', baseChannelTest((c, cb) => {
+      const expectedErr = new Error('user delivery handler explodes');
+      const decrementLatch = latch(3, cb);
+      c.on('error', (err) => { if (err === expectedErr) decrementLatch(); });
+      c.on('close', () => decrementLatch());
+      const ch = new Channel(c);
+      ch.on('close', () => decrementLatch());
+      ch.on('delivery', () => { throw expectedErr; });
+      open(ch);
+    }, (send, wait, cb, socket) => {
+      channel_handshake(send, wait)
+        .then((ch) => send(defs.BasicDeliver, DELIVER_FIELDS, ch, Buffer.from('hello')))
+        .then(wait(defs.ChannelClose))
+        .then(() => socket.end())
+        .then(() => cb(), cb);
+    }));
+
+    it('connection reports an RPC callback that throws as the connection is lost, and still closes', baseChannelTest((c, cb) => {
+      const expectedErr = new Error('user RPC callback explodes');
+      const decrementLatch = latch(3, cb);
+      c.on('error', (err) => { if (err === expectedErr) decrementLatch(); });
+      c.on('close', () => decrementLatch());
+      const ch = new CallbackChannel(c);
+      ch.on('close', () => decrementLatch());
+      ch.open(() => ch.checkQueue('foo', () => { throw expectedErr; }));
+    }, (send, wait, cb, socket) => {
+      channel_handshake(send, wait)
+        .then(wait(defs.QueueDeclare))
+        .then(() => socket.end())
+        .then(() => cb(), cb);
+    }));
+
+    it('later RPC callbacks are still called when an earlier one throws as the connection is lost', baseChannelTest((c, cb) => {
+      c.on('error', () => {});
+      const ch = new CallbackChannel(c);
+      ch.open(() => {
+        ch.checkQueue('foo', () => { throw new Error('user RPC callback explodes'); });
+        ch.checkQueue('bar', (err) => completes(() => assert.match(err.message, /no reply will be forthcoming/), cb));
+      });
+    }, (send, wait, cb, socket) => {
+      channel_handshake(send, wait)
+        .then(wait(defs.QueueDeclare))
+        .then(() => socket.end())
+        .then(() => cb(), cb);
+    }));
+
+    it('connection reports a channel close listener that throws during a clean close, and still closes', baseChannelTest((c, cb) => {
+      const expectedErr = new Error('user close listener explodes');
+      const decrementLatch = latch(2, cb);
+      c.on('error', (err) => { if (err === expectedErr) decrementLatch(); });
+      c.on('close', () => decrementLatch());
+      const ch = new CallbackChannel(c);
+      ch.on('close', () => { throw expectedErr; });
+      ch.open(() => c.close());
+    }, (send, wait, cb) => {
+      channel_handshake(send, wait)
+        .then(wait(defs.ConnectionClose))
+        .then(() => send(defs.ConnectionCloseOk, {}, 0))
+        .then(() => cb(), cb);
     }));
   });
 
