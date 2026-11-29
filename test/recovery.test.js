@@ -2,6 +2,12 @@ const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert');
 const EventEmitter = require('node:events');
 const recovery = require('../lib/recovery');
+const { promisify } = require('node:util');
+const { Connection } = require('../lib/connection');
+const { ChannelModel } = require('../lib/channel_model');
+const defs = require('../lib/defs');
+const util = require('./lib/util');
+const { OPEN_OPTS } = require('./lib/data');
 
 class FakePromiseModel extends EventEmitter {
   constructor(id) {
@@ -753,6 +759,41 @@ describe('recovery', () => {
 
     assert(failed);
     assert.equal(2, attempts);
+
+    it('reconnects when setup fails and the connection is lost before its close is acknowledged', async () => {
+      const serverBehaviours = [
+        (wait, socket) => wait(defs.ConnectionClose)().then(() => socket.end()),
+        (wait, _socket, send) => wait(defs.ConnectionClose)().then(() => send(defs.ConnectionCloseOk, {})),
+      ];
+      let opened = 0;
+
+      async function openModel() {
+        const afterHandshake = serverBehaviours[opened++];
+        const pair = util.socketPair();
+        const connection = new Connection(pair.client);
+        const open = promisify(connection.open.bind(connection))(OPEN_OPTS);
+        pair.server.read(8);
+        util.runServer(pair.server, (send, wait) => {
+          util.handshake(send, wait).then(() => afterHandshake(wait, pair.server, send));
+        });
+        await open;
+        return new ChannelModel(connection);
+      }
+
+      let setupCalls = 0;
+      const client = await recovery.connectWithRecoveryPromise(openModel, {
+        initialDelay: 1,
+        maxDelay: 1,
+        jitter: 0,
+        setup() {
+          setupCalls++;
+          if (setupCalls === 1) throw new Error('Queue does not exist');
+        },
+      });
+
+      assert.equal(2, opened);
+      await client.close();
+    });
   });
 
   describe('initialMaxRetries', () => {

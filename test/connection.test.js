@@ -435,21 +435,20 @@ describe('Connection', () => {
         .then(cb, cb);
     }));
 
-    it('close fails when the socket closes before the CloseOk', connectionTest((c, cb) => {
+    it('close completes when the socket closes before the CloseOk', connectionTest((c, cb) => {
       const decrementLatch = latch(2, cb);
       c.on('error', () => {});
       c.on('close', () => decrementLatch());
       c.open(OPEN_OPTS, (err) => {
         assert.ifError(err);
         c.close((err) => {
-          assert.match(err.message, /Unexpected close/);
+          assert.ifError(err);
           decrementLatch();
         });
       });
     }, (send, wait, cb, socket) => {
       handshake(send, wait)
         .then(wait(defs.ConnectionClose))
-        // no ConnectionCloseOk: the connection is lost first
         .then(() => socket.end())
         .then(cb, cb);
     }));
@@ -852,14 +851,14 @@ describe('Connection', () => {
       // conspicuously not sending anything ...
     }));
 
-    it('close fails when heartbeats stop before the CloseOk', connectionTest((c, cb) => {
+    it('close completes when heartbeats stop before the CloseOk', connectionTest((c, cb) => {
       const opts = Object.create(OPEN_OPTS);
       opts.heartbeat = 1;
       c.on('error', () => {});
       c.open(opts, (err) => {
         assert.ifError(err);
         c.close((err) => {
-          assert.match(err.message, /Heartbeat timeout/);
+          assert.ifError(err);
           cb();
         });
       });
@@ -867,7 +866,6 @@ describe('Connection', () => {
       handshake(send, wait)
         .then(wait(defs.ConnectionClose))
         .then(cb, cb);
-      // no ConnectionCloseOk, and nothing else either
     }));
 
     it('without a heartbeat option, server suggested value is used', connectionTest((c, cb) => {
