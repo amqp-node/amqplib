@@ -1,7 +1,7 @@
 # Change log for amqplib
 
 ## Unreleased
-- Fail a `channel.get` that is waiting for its message content when the channel closes. Previously the promise never settled (or the callback never fired) if the channel closed after `BasicGetOk` but before the content frames arrived, because the RPC reply had already fired and nothing tracked the parked delivery; it now yields a `channel closed` error, matching `waitForConfirms`.
+- Fail a `channel.get` whose message has not fully arrived when the channel or connection closes. Previously the promise never settled, and the callback of the callback API was never called, if the channel closed after the server's `BasicGetOk` but before the message content, because the `get` was no longer the channel's outstanding operation. The `get` now stays outstanding until its content has arrived, so it fails like any other interrupted operation, with the server's reason when the server closed the channel. A later operation queued on the same channel is now sent once the message is complete rather than while its content is still arriving
 
 ## v2.4.2
 - Stop copying everything received of an incomplete frame each time more of it arrives. A frame that took many reads from the socket to arrive was copied in full on every one of them, so the work grew with the square of its size. The bytes waiting to be parsed are now kept in a buffer that doubles when it runs out of room, and each byte is copied fewer than three times however the frame arrives (GHSA-87x3-r7m4-7rm7, reported by Remi Testa ([@funkyremi](https://github.com/funkyremi)))

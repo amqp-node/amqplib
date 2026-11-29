@@ -12,6 +12,7 @@ const latch = util.latch;
 const completes = util.completes;
 const handshake = util.handshake;
 const defs = require('../lib/defs');
+const makeBodyFrame = require('../lib/frame').makeBodyFrame;
 const OPEN_OPTS = require('./lib/data').OPEN_OPTS;
 
 const LOG_ERRORS = process.env.LOG_ERRORS;
@@ -32,7 +33,7 @@ function baseChannelTest(client, server) {
     pair.server.read(8); // discard the protocol header
     util.runServer(pair.server, (send, wait) => {
       handshake(send, wait).then(() => {
-        server(send, wait, decrementLatch);
+        server(send, wait, decrementLatch, pair.server);
       }, decrementLatch);
     });
   };
@@ -752,68 +753,153 @@ describe('Channel', () => {
     }
   });
 
-  describe('channel.get closes mid-delivery', () => {
-    // Once BasicGetOk has arrived, the RPC reply has fired and the get()
-    // is parked in the content-frame state machine. If the channel closes
-    // before the content frames arrive, the get must fail instead of
-    // hanging forever.
+  describe('channel.get interrupted before its content arrives', () => {
+    const GET_OK_FIELDS = { deliveryTag: 1, redelivered: false, exchange: '', routingKey: 'q', messageCount: 1 };
+
     const getApis = [
       {
         name: 'promise API',
         create: (c) => new PromiseChannel(c),
         open: (ch) => ch.open(),
         get: (ch) => ch.get('q', { noAck: true }),
+        checkQueue: (ch) => ch.checkQueue('q'),
       },
       {
         name: 'callback API',
         create: (c) => new CallbackChannel(c),
         open: (ch) => promisify(ch.open.bind(ch))(),
-        get: (ch) =>
-          new Promise((resolve, reject) => {
-            ch.get('q', { noAck: true }, (err, m) => (err ? reject(err) : resolve(m)));
-          }),
+        get: (ch) => promisify(ch.get.bind(ch))('q', { noAck: true }),
+        checkQueue: (ch) => promisify(ch.checkQueue.bind(ch))('q'),
       },
     ];
 
-    function serverClosesAfterGetOk(send, wait, cb) {
-      channel_handshake(send, wait)
-        .then((ch) =>
-          wait(defs.BasicGet)().then(() => {
-            send(
-              defs.BasicGetOk,
-              { deliveryTag: 1, redelivered: false, exchange: '', routingKey: 'q', messageCount: 1 },
-              ch,
-            );
-            // No content frames follow: the server closes the channel instead.
-            send(
-              defs.ChannelClose,
-              {
-                replyText: 'NOT_FOUND - no queue',
-                replyCode: defs.constants.NOT_FOUND,
-                classId: 60,
-                methodId: 70,
-              },
-              ch,
-            );
-            return wait(defs.ChannelCloseOk)();
-          }),
-        )
-        .then(() => cb(), cb);
+    function getRejects(api, expectedMessage, beforeGet = () => {}) {
+      return (c, cb) => {
+        c.on('error', () => {});
+        const ch = api.create(c);
+        ch.on('error', () => {});
+        api.open(ch)
+          .then(() => {
+            beforeGet(ch);
+            return assert.rejects(api.get(ch), (err) => {
+              assert.match(err.message, expectedMessage);
+              return true;
+            });
+          })
+          .then(() => cb(), cb);
+      };
+    }
+
+    function sendGetOk(send, wait, socket) {
+      return channel_handshake(send, wait).then((ch) =>
+        wait(defs.BasicGet)().then(() => {
+          socket.write(defs.encodeMethod(defs.BasicGetOk, ch, GET_OK_FIELDS));
+          return ch;
+        }),
+      );
+    }
+
+    function clientHasReacted() {
+      return new Promise((resolve) => setTimeout(resolve, 10));
+    }
+
+    function writeHeader(socket, ch, size) {
+      socket.write(defs.encodeProperties(defs.BasicProperties, ch, size, {}));
+    }
+
+    function writeBody(socket, ch, text) {
+      socket.write(makeBodyFrame(ch, Buffer.from(text)));
+    }
+
+    function closeChannelOnGetOk(ch) {
+      const accept = ch.accept.bind(ch);
+      ch.accept = (f) => {
+        accept(f);
+        if (f.id === defs.BasicGetOk) ch.closeBecause('Goodbye', defs.constants.REPLY_SUCCESS);
+      };
     }
 
     for (const api of getApis) {
-      it(`${api.name} get rejects when the channel closes after BasicGetOk`, baseChannelTest(
+      it(`${api.name} get rejects with the server's reason when the server closes the channel after BasicGetOk`, baseChannelTest(
+        getRejects(api, /Operation failed: BasicGet; 404 \(NOT-FOUND\) with message "NOT_FOUND - no queue"/),
+        (send, wait, cb, socket) => {
+          sendGetOk(send, wait, socket)
+            .then((ch) => send(defs.ChannelClose, {
+              replyText: 'NOT_FOUND - no queue',
+              replyCode: defs.constants.NOT_FOUND,
+              classId: 60,
+              methodId: 70,
+            }, ch))
+            .then(wait(defs.ChannelCloseOk))
+            .then(() => cb(), cb);
+        },
+      ));
+
+      it(`${api.name} get rejects when the connection is lost after BasicGetOk`, baseChannelTest(
+        getRejects(api, /no reply will be forthcoming/),
+        (send, wait, cb, socket) => {
+          sendGetOk(send, wait, socket)
+            .then(() => socket.end())
+            .then(() => cb(), cb);
+        },
+      ));
+
+      it(`${api.name} get rejects when the connection is lost part way through the content`, baseChannelTest(
+        getRejects(api, /no reply will be forthcoming/),
+        (send, wait, cb, socket) => {
+          sendGetOk(send, wait, socket)
+            .then((ch) => {
+              writeHeader(socket, ch, 10);
+              writeBody(socket, ch, 'hello');
+              socket.end();
+            })
+            .then(() => cb(), cb);
+        },
+      ));
+
+      it(`${api.name} get rejects when the content is malformed`, baseChannelTest(
+        getRejects(api, /no reply will be forthcoming/),
+        (send, wait, cb, socket) => {
+          sendGetOk(send, wait, socket)
+            .then((ch) => {
+              send(defs.BasicDeliver, DELIVER_FIELDS, ch);
+              return wait(defs.ChannelClose)().then(() => send(defs.ChannelCloseOk, {}, ch));
+            })
+            .then(() => cb(), cb);
+        },
+      ));
+
+      it(`${api.name} get rejects when the channel is closed after BasicGetOk`, baseChannelTest(
+        getRejects(api, /no reply will be forthcoming/, closeChannelOnGetOk),
+        (send, wait, cb, socket) => {
+          sendGetOk(send, wait, socket)
+            .then((ch) => wait(defs.ChannelClose)().then(() => send(defs.ChannelCloseOk, {}, ch)))
+            .then(() => cb(), cb);
+        },
+      ));
+
+      it(`${api.name} sends the next RPC only once the get has its content`, baseChannelTest(
         (c, cb) => {
           const ch = api.create(c);
-          ch.on('error', () => {});
-          api.open(ch).then(() => {
-            assert.rejects(api.get(ch), (err) => {
-              assert.strictEqual(err?.message, 'channel closed');
-              return true;
-            }).then(() => cb(), cb);
-          }, cb);
+          api.open(ch)
+            .then(() => Promise.all([api.get(ch), api.checkQueue(ch)]))
+            .then(([message]) => completes(() => assert.equal('helloworld', message.content.toString()), cb), cb);
         },
-        serverClosesAfterGetOk,
+        (send, wait, cb, socket) => {
+          sendGetOk(send, wait, socket)
+            .then((ch) => {
+              writeHeader(socket, ch, 10);
+              writeBody(socket, ch, 'hello');
+              return clientHasReacted()
+                .then(() => {
+                  assert.equal(0, socket.readableLength);
+                  writeBody(socket, ch, 'world');
+                })
+                .then(wait(defs.QueueDeclare))
+                .then(() => send(defs.QueueDeclareOk, { queue: 'q', messageCount: 0, consumerCount: 0 }, ch));
+            })
+            .then(() => cb(), cb);
+        },
       ));
     }
   });
