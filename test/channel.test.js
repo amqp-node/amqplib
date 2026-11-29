@@ -266,6 +266,58 @@ describe('Channel', () => {
     }));
   });
 
+  describe('operation re-issued from its own error callback as the channel closes', () => {
+    function reissueUntilRefused(ch, outcomes, done) {
+      ch.checkQueue('q', (err) => {
+        outcomes.push(err.message);
+        try {
+          reissueUntilRefused(ch, outcomes, done);
+        } catch (refusal) {
+          done(refusal);
+        }
+      });
+    }
+
+    it('is refused once the connection is lost', baseChannelTest((c, cb) => {
+      c.on('error', () => {});
+      const ch = new CallbackChannel(c);
+      const outcomes = [];
+      ch.open(() => reissueUntilRefused(ch, outcomes, (refusal) => completes(() => {
+        assert.match(refusal.message, /Channel closed/);
+        assert.equal(1, outcomes.length);
+        assert.match(outcomes[0], /no reply will be forthcoming/);
+      }, cb)));
+    }, (send, wait, cb, socket) => {
+      channel_handshake(send, wait)
+        .then(wait(defs.QueueDeclare))
+        .then(() => socket.end())
+        .then(() => cb(), cb);
+    }));
+
+    it('is refused once the server has closed the channel', baseChannelTest((c, cb) => {
+      const ch = new CallbackChannel(c);
+      ch.on('error', () => {});
+      const outcomes = [];
+      ch.open(() => reissueUntilRefused(ch, outcomes, (refusal) => completes(() => {
+        assert.match(refusal.message, /Channel closed/);
+        assert.equal(2, outcomes.length);
+        assert.match(outcomes[0], /Channel closed by server: 404 \(NOT-FOUND\)/);
+        assert.match(outcomes[1], /no reply will be forthcoming/);
+      }, cb)));
+    }, (send, wait, cb) => {
+      channel_handshake(send, wait)
+        .then((ch) => wait(defs.QueueDeclare)().then(() => send(defs.ChannelClose, {
+          replyText: 'gone',
+          replyCode: defs.constants.NOT_FOUND,
+          classId: 0,
+          methodId: 0,
+        }, ch)))
+        .then(wait(defs.QueueDeclare))
+        .then(wait(defs.ChannelCloseOk))
+        .then(() => cb(), cb);
+    }));
+  });
+
   describe('channel machinery', () => {
     it('RPC', channelTest((ch, cb) => {
       const decrementLatch = latch(3, cb);
