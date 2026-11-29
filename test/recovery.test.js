@@ -734,31 +734,6 @@ describe('recovery', () => {
       assert.equal(2, channel.id);
       await new Promise((resolve) => client.close(resolve));
     });
-  });
-
-  it('promise recovery fails after max retries', async () => {
-    let attempts = 0;
-
-    function openModel() {
-      attempts++;
-      return Promise.reject(new Error('connect failed'));
-    }
-
-    let failed = false;
-    try {
-      await recovery.connectWithRecoveryPromise(openModel, {
-        initialDelay: 1,
-        maxDelay: 1,
-        jitter: 0,
-        maxRetries: 1,
-      });
-    } catch (err) {
-      failed = true;
-      assert.equal('connect failed', err.message);
-    }
-
-    assert(failed);
-    assert.equal(2, attempts);
 
     it('reconnects when setup fails and the connection is lost before its close is acknowledged', async () => {
       const serverBehaviours = [
@@ -794,6 +769,31 @@ describe('recovery', () => {
       assert.equal(2, opened);
       await client.close();
     });
+  });
+
+  it('promise recovery fails after max retries', async () => {
+    let attempts = 0;
+
+    function openModel() {
+      attempts++;
+      return Promise.reject(new Error('connect failed'));
+    }
+
+    let failed = false;
+    try {
+      await recovery.connectWithRecoveryPromise(openModel, {
+        initialDelay: 1,
+        maxDelay: 1,
+        jitter: 0,
+        maxRetries: 1,
+      });
+    } catch (err) {
+      failed = true;
+      assert.equal('connect failed', err.message);
+    }
+
+    assert(failed);
+    assert.equal(2, attempts);
   });
 
   describe('initialMaxRetries', () => {

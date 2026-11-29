@@ -248,6 +248,7 @@ describe('Channel', () => {
           .then(() => cb(), cb);
       }));
     });
+
     it('channel error is emitted when the connection is lost before the CloseOk', baseChannelTest((c, cb) => {
       const expectedErr = new Error('user delivery handler explodes');
       c.on('error', () => {});
@@ -980,6 +981,7 @@ describe('Channel', () => {
         .then(() => send(defs.ChannelCloseOk, {}, ch))
         .then(cb, cb);
     }));
+
     function connectionLostBeforeCloseOk(send, wait, cb, socket) {
       channel_handshake(send, wait)
         .then(wait(defs.ChannelClose))
