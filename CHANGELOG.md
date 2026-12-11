@@ -1,6 +1,6 @@
 # Change log for amqplib
 
-## Unreleased
+## v2.4.4
 - Decode a header, argument or array value tagged `L` as a signed 64-bit integer, as RabbitMQ does. Previously such a value threw `Unexpected type tag "L"` and closed the connection, and because the message stayed in the queue the next connection failed the same way. py-amqp, which Celery and Kombu use, writes integers outside the 32-bit range with this tag. Numbers are still encoded with the tag `l`, which other clients expect (#880, contributed by Raza Ali Poonja ([@razapoonja](https://github.com/razapoonja)))
 
 ## v2.4.3
