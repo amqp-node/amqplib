@@ -1,5 +1,8 @@
 # Change log for amqplib
 
+## Unreleased
+- Decode a header, argument or array value tagged `L` as a signed 64-bit integer, as RabbitMQ does. Previously such a value threw `Unexpected type tag "L"` and closed the connection, and because the message stayed in the queue the next connection failed the same way. py-amqp, which Celery and Kombu use, writes integers outside the 32-bit range with this tag. Numbers are still encoded with the tag `l`, which other clients expect (#880, contributed by Raza Ali Poonja ([@razapoonja](https://github.com/razapoonja)))
+
 ## v2.4.3
 - Complete a `close` that is waiting for the server's CloseOk when the connection ends first. Previously the promise returned by `channel.close()` or `connection.close()` never settled, and the callback of the callback API was never called, if the socket closed, the heartbeat timed out or the server closed the connection before the close was acknowledged. The same happened to `channel.close()` when `connection.close()` was called before the channel's CloseOk arrived, and a recovering connection could stop reconnecting when the connection it was closing after a failed `setup` was lost. The close now resolves (or calls back without an error) once the channel or connection has closed, however that came about. How the connection ended is reported as before, by the connection's `error` and `close` events
 - Emit the channel `error` for a channel the client closed because of a fault, such as a delivery handler that threw, when the connection ends before the server acknowledges the close. Previously the error was dropped and the channel only emitted `close`
