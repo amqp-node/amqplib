@@ -512,4 +512,28 @@ describe('Codec', () => {
       assert.ok(encode(copy).equals(received));
     });
   });
+
+  describe("Values tagged 'L'", () => {
+    const key = (name) => Buffer.concat([Buffer.from([Buffer.byteLength(name)]), Buffer.from(name)]);
+    const long = (n) => {
+      const value = Buffer.alloc(9);
+      value.write('L');
+      value.writeBigInt64BE(n, 1);
+      return value;
+    };
+
+    it('decodes a signed 64-bit integer, as RabbitMQ does', () => {
+      const fields = codec.decodeFields(Buffer.concat([key('neg'), long(-5000000000n), key('pos'), long(5000000000n)]));
+      assert.deepStrictEqual(fields, { neg: -5000000000, pos: 5000000000 });
+    });
+
+    it('decodes a signed 64-bit integer in an array', () => {
+      const values = Buffer.concat([long(-5000000000n), long(5000000000n)]);
+      const array = Buffer.alloc(5);
+      array.write('A');
+      array.writeUInt32BE(values.length, 1);
+      const fields = codec.decodeFields(Buffer.concat([key('a'), array, values]));
+      assert.deepStrictEqual(fields, { a: [-5000000000, 5000000000] });
+    });
+  });
 });
