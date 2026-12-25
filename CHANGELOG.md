@@ -1,5 +1,8 @@
 # Change log for amqplib
 
+## v2.4.5
+- Decode the username and password in a connection URL as UTF-8, as the RabbitMQ URI specification requires. Previously each `%XX` was decoded as a single character, so a password written as `pässword` or `p%C3%A4ssword` was sent as `pÃ¤ssword` and the login was refused. Credentials given with the object form of `connect` were not affected. **Upgrade note:** a URL that worked around this with a Latin-1 escape such as `%E4`, or a `%uXXXX` escape, still works, but now emits a `DeprecationWarning` with the code `AMQPLIB_LEGACY_CREDENTIAL_ENCODING` once per process. The next major version will decode these as UTF-8 too, so write the character literally or as percent-encoded UTF-8 (`%C3%A4`), and a literal `%` as `%25`. The warning also appears for a credential that mixes percent-encoded UTF-8 with a `%` that does not start an escape sequence, which is decoded as before until the `%` is written as `%25`. A password that really is `Ã¤` and was written as `%C3%A4` is now decoded as `ä` (#881, #882, contributed by [@and910805](https://github.com/and910805))
+
 ## v2.4.4
 - Decode a header, argument or array value tagged `L` as a signed 64-bit integer, as RabbitMQ does. Previously such a value threw `Unexpected type tag "L"` and closed the connection, and because the message stayed in the queue the next connection failed the same way. py-amqp, which Celery and Kombu use, writes integers outside the 32-bit range with this tag. Numbers are still encoded with the tag `l`, which other clients expect (#880, contributed by Raza Ali Poonja ([@razapoonja](https://github.com/razapoonja)))
 
