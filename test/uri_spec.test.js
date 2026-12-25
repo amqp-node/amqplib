@@ -143,6 +143,34 @@ describe('AMQP URI spec', () => {
       });
     });
 
+    it('percent-encoded UTF-8 (%C3%A4 = "ä") in username and password', (_t, done) => {
+      captureHandshake('amqp://us%C3%A4r:p%C3%A4ss%E2%82%AC@localhost:TESTPORT', (err, result) => {
+        assert.ifError(err);
+        assert.strictEqual(result.username, 'usär');
+        assert.strictEqual(result.password, 'päss€');
+        done();
+      });
+    });
+
+    // new URL() percent-encodes these as UTF-8
+    it('unencoded non-ASCII characters in username and password', (_t, done) => {
+      captureHandshake('amqp://usär:päss€@localhost:TESTPORT', (err, result) => {
+        assert.ifError(err);
+        assert.strictEqual(result.username, 'usär');
+        assert.strictEqual(result.password, 'päss€');
+        done();
+      });
+    });
+
+    it('% that does not start an escape sequence in password', (_t, done) => {
+      captureHandshake('amqp://user:100%zz@localhost:TESTPORT', (err, result) => {
+        assert.ifError(err);
+        assert.strictEqual(result.username, 'user');
+        assert.strictEqual(result.password, '100%zz');
+        done();
+      });
+    });
+
   });
 
   describe('vhost', () => {
