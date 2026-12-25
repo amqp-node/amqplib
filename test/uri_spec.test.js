@@ -54,6 +54,9 @@ function captureHandshake(url, callback) {
   });
 }
 
+const warningCodes = [];
+process.on('warning', (warning) => warningCodes.push(warning.code));
+
 describe('AMQP URI spec', () => {
 
   describe('credentials', () => {
@@ -152,7 +155,6 @@ describe('AMQP URI spec', () => {
       });
     });
 
-    // new URL() percent-encodes these as UTF-8
     it('unencoded non-ASCII characters in username and password', (_t, done) => {
       captureHandshake('amqp://usär:päss€@localhost:TESTPORT', (err, result) => {
         assert.ifError(err);
@@ -168,6 +170,43 @@ describe('AMQP URI spec', () => {
         assert.strictEqual(result.username, 'user');
         assert.strictEqual(result.password, '100%zz');
         done();
+      });
+    });
+
+    describe('legacy escapes that are not valid UTF-8', () => {
+      it('Latin-1 escape (%E4 = "ä") in username and password', (_t, done) => {
+        captureHandshake('amqp://us%E4r:p%E4ss@localhost:TESTPORT', (err, result) => {
+          assert.ifError(err);
+          assert.strictEqual(result.username, 'usär');
+          assert.strictEqual(result.password, 'päss');
+          done();
+        });
+      });
+
+      it('%uXXXX escape (%u20AC = "€") in password', (_t, done) => {
+        captureHandshake('amqp://user:p%u00E4ss%u20AC@localhost:TESTPORT', (err, result) => {
+          assert.ifError(err);
+          assert.strictEqual(result.username, 'user');
+          assert.strictEqual(result.password, 'päss€');
+          done();
+        });
+      });
+
+      it('valid UTF-8 alongside a % that does not start an escape sequence in password', (_t, done) => {
+        captureHandshake('amqp://user:p%C3%A4ss%zz@localhost:TESTPORT', (err, result) => {
+          assert.ifError(err);
+          assert.strictEqual(result.username, 'user');
+          assert.strictEqual(result.password, 'pÃ¤ss%zz');
+          done();
+        });
+      });
+
+      it('warns that the escapes are deprecated', (_t, done) => {
+        captureHandshake('amqp://user:p%E4ss@localhost:TESTPORT', (err) => {
+          assert.ifError(err);
+          assert.ok(warningCodes.includes('AMQPLIB_LEGACY_CREDENTIAL_ENCODING'));
+          done();
+        });
       });
     });
 
