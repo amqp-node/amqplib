@@ -536,4 +536,51 @@ describe('Codec', () => {
       assert.deepStrictEqual(fields, { a: [-5000000000, 5000000000] });
     });
   });
+
+  describe('Truncated field tables', () => {
+    const key = (name) => Buffer.concat([Buffer.from([Buffer.byteLength(name)]), Buffer.from(name)]);
+    const sized = (tag, claimed, body) => {
+      const header = Buffer.alloc(5);
+      header.write(tag);
+      header.writeUInt32BE(claimed, 1);
+      return Buffer.concat([header, body]);
+    };
+    const truncated = { name: 'RangeError', message: /Truncated field table/ };
+
+    it('throws instead of returning a shortened string', () => {
+      assert.throws(() => codec.decodeFields(Buffer.concat([key('a'), sized('S', 5, Buffer.from('hi'))])), truncated);
+    });
+
+    it('throws instead of returning a shortened byte array', () => {
+      assert.throws(() => codec.decodeFields(Buffer.concat([key('a'), sized('x', 3, Buffer.from([1]))])), truncated);
+    });
+
+    it('throws instead of inventing a boolean from a missing byte', () => {
+      assert.throws(() => codec.decodeFields(Buffer.concat([key('a'), Buffer.from('t')])), truncated);
+    });
+
+    it('throws when a nested table claims more bytes than are present', () => {
+      const nested = sized('F', 10, Buffer.concat([key('b'), Buffer.from([0x74, 1])]));
+      assert.throws(() => codec.decodeFields(Buffer.concat([key('a'), nested])), truncated);
+    });
+
+    it('throws when a nested array claims more bytes than are present', () => {
+      const nested = sized('A', 10, Buffer.from([0x74, 1]));
+      assert.throws(() => codec.decodeFields(Buffer.concat([key('a'), nested])), truncated);
+    });
+
+    it('throws when an array element would read past the end of the array', () => {
+      const array = sized('A', 1, Buffer.from('t'));
+      const fields = Buffer.concat([key('a'), array, key('b'), Buffer.from([0x74, 0])]);
+      assert.throws(() => codec.decodeFields(fields), truncated);
+    });
+
+    it('throws when a key is truncated', () => {
+      assert.throws(() => codec.decodeFields(Buffer.from([5, 0x61, 0x62])), truncated);
+    });
+
+    it('throws when a value has no type tag', () => {
+      assert.throws(() => codec.decodeFields(key('a')), truncated);
+    });
+  });
 });
