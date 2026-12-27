@@ -316,6 +316,88 @@ describe('Connection', () => {
     }));
   });
 
+  describe('Update secret', () => {
+    it('fails when the server closes the connection instead of replying', connectionTest((c, cb) => {
+      c.on('error', () => {});
+      c.open(OPEN_OPTS, (err) => {
+        assert.ifError(err);
+        c._updateSecret(Buffer.from('new secret'), 'reason', (err) => {
+          assert.match(err.message, /Connection closed: 530 \(NOT-ALLOWED\)/);
+          cb();
+        });
+      });
+    }, (send, wait, cb) => {
+      handshake(send, wait)
+        .then(wait(defs.ConnectionUpdateSecret))
+        .then(() => send(defs.ConnectionClose, {
+          replyText: 'New secret was refused',
+          replyCode: defs.constants.NOT_ALLOWED,
+          methodId: 0,
+          classId: 0,
+        }, 0))
+        .then(wait(defs.ConnectionCloseOk))
+        .then(cb, cb);
+    }));
+
+    it('fails when the client closes the connection before the reply', connectionTest((c, cb) => {
+      c.open(OPEN_OPTS, (err) => {
+        assert.ifError(err);
+        c._updateSecret(Buffer.from('new secret'), 'reason', (err) => {
+          assert.equal(err.message, 'Connection closed');
+          cb();
+        });
+        c.close();
+      });
+    }, (send, wait, cb) => {
+      handshake(send, wait)
+        .then(wait(defs.ConnectionUpdateSecret))
+        .then(wait(defs.ConnectionClose))
+        .then(() => send(defs.ConnectionCloseOk, {}, 0))
+        .then(cb, cb);
+    }));
+
+    it('succeeds without a callback', connectionTest((c, cb) => {
+      c.on('error', cb);
+      c.open(OPEN_OPTS, (err) => {
+        assert.ifError(err);
+        c.on('update-secret-ok', () => setImmediate(() => c.close(cb)));
+        c._updateSecret(Buffer.from('new secret'), 'reason');
+      });
+    }, (send, wait, cb) => {
+      handshake(send, wait)
+        .then(wait(defs.ConnectionUpdateSecret))
+        .then(() => send(defs.ConnectionUpdateSecretOk, {}, 0))
+        .then(wait(defs.ConnectionClose))
+        .then(() => send(defs.ConnectionCloseOk, {}, 0))
+        .then(cb, cb);
+    }));
+
+    it('reports a refusal through the connection events without a callback', connectionTest((c, cb) => {
+      const errors = [];
+      c.on('error', (err) => errors.push(err.message));
+      c.open(OPEN_OPTS, (err) => {
+        assert.ifError(err);
+        c._updateSecret(Buffer.from('new secret'), 'reason');
+        c.on('close', () => {
+          assert.equal(errors.length, 1);
+          assert.match(errors[0], /Connection closed: 530 \(NOT-ALLOWED\)/);
+          cb();
+        });
+      });
+    }, (send, wait, cb) => {
+      handshake(send, wait)
+        .then(wait(defs.ConnectionUpdateSecret))
+        .then(() => send(defs.ConnectionClose, {
+          replyText: 'New secret was refused',
+          replyCode: defs.constants.NOT_ALLOWED,
+          methodId: 0,
+          classId: 0,
+        }, 0))
+        .then(wait(defs.ConnectionCloseOk))
+        .then(cb, cb);
+    }));
+  });
+
   describe('Connection close', () => {
     it('happy', connectionTest((c, cb) => {
       const decrementLatch = latch(2, cb);
