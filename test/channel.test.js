@@ -726,6 +726,25 @@ describe('Channel', () => {
       }, cb);
     }));
 
+    it('multiple ack that reaches an out-of-order ack', channelTest((ch, cb) => {
+      const decrementLatch = latch(3, () => {
+        completes(() => {
+          assert.equal(0, ch.unconfirmed.length);
+          assert.equal(4, ch.lwm);
+        }, cb);
+      });
+      ch.pushConfirmCallback(decrementLatch);
+      ch.pushConfirmCallback(decrementLatch);
+      ch.pushConfirmCallback(decrementLatch);
+      open(ch);
+    }, (send, _wait, cb, ch) => {
+      completes(() => {
+        send(defs.BasicAck, { deliveryTag: 2, multiple: false }, ch);
+        send(defs.BasicAck, { deliveryTag: 1, multiple: true }, ch);
+        send(defs.BasicAck, { deliveryTag: 3, multiple: false }, ch);
+      }, cb);
+    }));
+
     // Regression test for https://github.com/amqp-node/amqplib/issues/191
     // pushConfirmCallback stores `false` for publishes with no callback.
     // The close drain used `while (cb)` which stops at the first `false`,
