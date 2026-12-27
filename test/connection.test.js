@@ -316,6 +316,30 @@ describe('Connection', () => {
     }));
   });
 
+  describe('Update secret', () => {
+    it('fails when the server closes the connection instead of replying', connectionTest((c, cb) => {
+      c.on('error', () => {});
+      c.open(OPEN_OPTS, (err) => {
+        assert.ifError(err);
+        c._updateSecret(Buffer.from('new secret'), 'reason', (err) => {
+          assert.match(err.message, /Connection closed: 530 \(NOT-ALLOWED\)/);
+          cb();
+        });
+      });
+    }, (send, wait, cb) => {
+      handshake(send, wait)
+        .then(wait(defs.ConnectionUpdateSecret))
+        .then(() => send(defs.ConnectionClose, {
+          replyText: 'New secret was refused',
+          replyCode: defs.constants.NOT_ALLOWED,
+          methodId: 0,
+          classId: 0,
+        }, 0))
+        .then(wait(defs.ConnectionCloseOk))
+        .then(cb, cb);
+    }));
+  });
+
   describe('Connection close', () => {
     it('happy', connectionTest((c, cb) => {
       const decrementLatch = latch(2, cb);
