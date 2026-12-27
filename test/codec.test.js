@@ -539,8 +539,6 @@ describe('Codec', () => {
 
   describe('Truncated field tables', () => {
     const key = (name) => Buffer.concat([Buffer.from([Buffer.byteLength(name)]), Buffer.from(name)]);
-    // A value whose length prefix claims `claimed` bytes, of which only
-    // `body` is actually present.
     const sized = (tag, claimed, body) => {
       const header = Buffer.alloc(5);
       header.write(tag);
@@ -572,8 +570,6 @@ describe('Codec', () => {
     });
 
     it('throws when an array element would read past the end of the array', () => {
-      // The array holds only the 't' tag; its boolean byte would have to
-      // come from the following field, corrupting both values.
       const array = sized('A', 1, Buffer.from('t'));
       const fields = Buffer.concat([key('a'), array, key('b'), Buffer.from([0x74, 0])]);
       assert.throws(() => codec.decodeFields(fields), truncated);
