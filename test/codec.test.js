@@ -292,6 +292,21 @@ describe('Codec', () => {
     });
   });
 
+  describe('Decimal validation', () => {
+    it('rejects fractional places and digits instead of truncating them', () => {
+      for (const value of [
+        { places: 1.5, digits: 12 },
+        { places: 1, digits: 1.5 },
+        { places: 1, digits: -1 },
+      ]) {
+        assert.throws(() => codec.encodeTable(Buffer.alloc(64), { d: { '!': 'decimal', value } }, 0), {
+          name: 'TypeError',
+          message: /Decimal value must be/,
+        });
+      }
+    });
+  });
+
   describe('Deeply nested fields', () => {
     const depth = 10000;
     const tables = () => false;
