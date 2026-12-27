@@ -1,5 +1,6 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert');
+const { inspect } = require('node:util');
 const { forAll } = require('claire');
 const codec = require('../lib/codec');
 const defs = require('../lib/defs');
@@ -288,6 +289,47 @@ describe('Codec', () => {
       assert.throws(() => defs.encodeProperties(defs.BasicProperties, 1, 0, { headers }), {
         name: 'RangeError',
         message: /exceeds the 65536 byte encoding buffer/,
+      });
+    });
+  });
+
+  describe('Decimal validation', () => {
+    const encodeDecimal = (buffer, value) => codec.encodeTable(buffer, { d: { '!': 'decimal', value } }, 0);
+
+    [
+      { places: 1.5, digits: 12 },
+      { places: 1, digits: 1.5 },
+      { places: 1, digits: '1.5' },
+      { places: -1, digits: 12 },
+      { places: 256, digits: 12 },
+      { places: 1, digits: -1 },
+      { places: 1, digits: 0x100000000 },
+      { places: 1, digits: 'abc' },
+      { places: 1, digits: NaN },
+      { places: 1, digits: undefined },
+      { places: 1 },
+      Object.create({ places: 1, digits: 12 }),
+      null,
+    ].forEach((value) => {
+      it(`rejects ${inspect(value)}`, () => {
+        assert.throws(() => encodeDecimal(Buffer.alloc(64), value), {
+          name: 'TypeError',
+          message: /Decimal value must be/,
+        });
+      });
+    });
+
+    [
+      { places: 0, digits: 0 },
+      { places: 255, digits: 0xffffffff },
+      { places: '2', digits: '2345' },
+    ].forEach((value) => {
+      it(`encodes ${inspect(value)}`, () => {
+        const buffer = Buffer.alloc(64);
+        const size = encodeDecimal(buffer, value);
+        const decoded = codec.decodeFields(buffer.subarray(4, size));
+        const expected = { places: Number(value.places), digits: Number(value.digits) };
+        assert.deepStrictEqual(decoded, { d: { '!': 'decimal', value: expected } });
       });
     });
   });
