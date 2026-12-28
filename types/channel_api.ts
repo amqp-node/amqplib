@@ -4,6 +4,11 @@
 import * as amqp from '../index';
 import { Options, SocketOptions } from '../lib/properties';
 
+function testDeadLetterReasons() {
+  // The reasons RabbitMQ gives in an x-death header
+  const _reasons: amqp.XDeath['reason'][] = ['rejected', 'expired', 'maxlen', 'delivery_limit'];
+}
+
 async function testConnect() {
   // connect with string URL
   const conn1: amqp.ChannelModel = await amqp.connect('amqp://localhost');

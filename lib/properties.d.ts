@@ -190,7 +190,7 @@ export interface MessagePropertyHeaders {
 
 export interface XDeath {
   count: number;
-  reason: 'rejected' | 'expired' | 'maxlen';
+  reason: 'rejected' | 'expired' | 'maxlen' | 'delivery_limit';
   queue: string;
   time: {
     '!': 'timestamp';
