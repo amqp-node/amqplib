@@ -536,8 +536,8 @@ describe('recovery', () => {
       }
 
       function callbackSetup(model, done) {
-        if (model === models[0]) settleFirstSetupSynchronously(model, done);
-        else done();
+        if (model === models[0]) return settleFirstSetupSynchronously(model, done);
+        done();
       }
 
       const connected = recovery
@@ -685,6 +685,18 @@ describe('recovery', () => {
       await attempt.firstSetupStarted;
 
       attempt.firstSetupOutcome.reject(new Error('Queue does not exist'));
+
+      const client = await assertReconnected(attempt);
+      assert.deepEqual(['Queue does not exist'], attempt.failures);
+      await client.close();
+    });
+
+    it('reconnects when an async setup that takes done rejects without calling it', async () => {
+      const attempt = startRecovery({
+        settleFirstSetupSynchronously: async () => {
+          throw new Error('Queue does not exist');
+        },
+      });
 
       const client = await assertReconnected(attempt);
       assert.deepEqual(['Queue does not exist'], attempt.failures);
