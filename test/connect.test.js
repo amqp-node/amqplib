@@ -66,6 +66,27 @@ describe('Connect', () => {
       });
     });
 
+    it('heartbeat with trailing junk is rejected, not truncated', (_t, done) => {
+      connect('amqp://localhost?heartbeat=20seconds', {}, (err) => {
+        assert.match(err.message, /Field 'heartbeat' is the wrong type/);
+        done();
+      });
+    });
+
+    it('heartbeat with a leading-0x typo is rejected, not silently disabled', (_t, done) => {
+      connect('amqp://localhost?heartbeat=0x14', {}, (err) => {
+        assert.match(err.message, /Field 'heartbeat' is the wrong type/);
+        done();
+      });
+    });
+
+    it('a fractional heartbeat option is rejected, not truncated', (_t, done) => {
+      connect({ heartbeat: 1.5 }, {}, (err) => {
+        assert.match(err.message, /Field 'heartbeat' is the wrong type/);
+        done();
+      });
+    });
+
     it('using custom maxFrameSize option', (_t, done) => {
       connect({ maxFrameSize: 1048576 }, {}, (err, _connection) => {
         assert.ifError(err);
