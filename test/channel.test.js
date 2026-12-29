@@ -312,10 +312,105 @@ describe('Channel', () => {
           classId: 0,
           methodId: 0,
         }, ch)))
-        .then(wait(defs.QueueDeclare))
         .then(wait(defs.ChannelCloseOk))
         .then(() => cb(), cb);
     }));
+  });
+
+  describe('channel used by a callback or listener as the server closes it', () => {
+    // The connection must survive, and the server must see nothing on the
+    // channel after its CloseOk; the next frame has to be the connection's.
+    function serverClosesChannel(send, wait, cb) {
+      channel_handshake(send, wait)
+        .then((ch) => wait(defs.QueueDeclare)().then(() => send(defs.ChannelClose, {
+          replyText: 'gone',
+          replyCode: defs.constants.NOT_FOUND,
+          classId: 0,
+          methodId: 0,
+        }, ch)))
+        .then(wait(defs.ChannelCloseOk))
+        .then(() => send(defs.ConnectionUnblocked, {}, 0))
+        .then(wait(defs.ConnectionClose))
+        .then(() => send(defs.ConnectionCloseOk, {}, 0))
+        .then(() => cb(), cb);
+    }
+
+    // Closes the connection once the server has had the channel's CloseOk
+    // and the outcome is as expected.
+    function closeConnectionAfter(c, cb) {
+      c.on('error', cb);
+      const ready = latch(2, (err) => (err ? cb(err) : c.close(cb)));
+      c.once('unblocked', ready);
+      return ready;
+    }
+
+    it('completes a close issued by the callback of the failed operation', baseChannelTest((c, cb) => {
+      const ready = closeConnectionAfter(c, cb);
+      const ch = new CallbackChannel(c);
+      const events = [];
+      ch.on('error', () => events.push('error'));
+      ch.open(() => ch.checkQueue('q', (err) => {
+        assert.match(err.message, /404 \(NOT-FOUND\)/);
+        ch.close((closeErr) => {
+          events.push('closed');
+          completes(() => {
+            assert.ifError(closeErr);
+            assert.deepStrictEqual(events, ['error', 'closed']);
+          }, ready);
+        });
+      }));
+    }, serverClosesChannel));
+
+    it('completes a close issued by an error listener', baseChannelTest((c, cb) => {
+      const ready = closeConnectionAfter(c, cb);
+      const ch = new PromiseChannel(c);
+      ch.on('error', () => {
+        ch.close().then(() => ready(), ready);
+      });
+      ch.open().then(() => ch.checkQueue('q')).catch(() => {});
+    }, serverClosesChannel));
+
+    it('completes every close when several queued operations fail', baseChannelTest((c, cb) => {
+      const ready = closeConnectionAfter(c, cb);
+      const ch = new CallbackChannel(c);
+      ch.on('error', () => {});
+      const closed = latch(2, ready);
+      ch.open(() => {
+        ch.checkQueue('q', () => ch.close(closed));
+        ch.checkQueue('q', () => ch.close(closed));
+      });
+    }, serverClosesChannel));
+
+    it('fails an operation issued while others are queued', baseChannelTest((c, cb) => {
+      const ready = closeConnectionAfter(c, cb);
+      const ch = new CallbackChannel(c);
+      ch.on('error', () => {});
+      const failed = latch(2, ready);
+      const fails = (err) => completes(() => assert.match(err.message, /no reply will be forthcoming/), failed);
+      ch.open(() => {
+        ch.checkQueue('q', () => ch.assertQueue('q', {}, fails));
+        ch.checkQueue('q', fails);
+      });
+    }, serverClosesChannel));
+
+    it('refuses to publish from an error listener', baseChannelTest((c, cb) => {
+      const ready = closeConnectionAfter(c, cb);
+      const ch = new PromiseChannel(c);
+      ch.on('error', () => completes(() => {
+        assert.throws(() => ch.sendToQueue('q', Buffer.from('hello')), /Channel closed/);
+      }, ready));
+      ch.open().then(() => ch.checkQueue('q')).catch(() => {});
+    }, serverClosesChannel));
+
+    it('refuses a close once the channel has closed', baseChannelTest((c, cb) => {
+      const ready = closeConnectionAfter(c, cb);
+      const ch = new CallbackChannel(c);
+      ch.on('error', () => {});
+      ch.on('close', () => completes(() => {
+        assert.throws(() => ch.close(), /Channel closed/);
+      }, ready));
+      ch.open(() => ch.checkQueue('q'));
+    }, serverClosesChannel));
   });
 
   describe('channel machinery', () => {
