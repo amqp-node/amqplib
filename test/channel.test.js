@@ -318,8 +318,6 @@ describe('Channel', () => {
   });
 
   describe('channel used by a callback or listener as the server closes it', () => {
-    // The connection must survive, and the server must see nothing on the
-    // channel after its CloseOk; the next frame has to be the connection's.
     function serverClosesChannel(send, wait, cb) {
       channel_handshake(send, wait)
         .then((ch) => wait(defs.QueueDeclare)().then(() => send(defs.ChannelClose, {
@@ -335,8 +333,6 @@ describe('Channel', () => {
         .then(() => cb(), cb);
     }
 
-    // Closes the connection once the server has had the channel's CloseOk
-    // and the outcome is as expected.
     function closeConnectionAfter(c, cb) {
       c.on('error', cb);
       const ready = latch(2, (err) => (err ? cb(err) : c.close(cb)));
