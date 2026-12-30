@@ -140,6 +140,43 @@ describe('Channel', () => {
       wait(defs.ChannelCloseOk)().then(cb);
     }));
 
+    it('reopening a channel number waits for the frames of the closed channel', baseChannelTest((c, cb) => {
+      const ch = new Channel(c);
+      ch.on('error', () => {});
+      ch.on('close', () => {
+        const reopened = new Channel(c);
+        open(reopened).then(() => {
+          assert.strictEqual(reopened.ch, ch.ch);
+          cb();
+        }).catch(cb);
+      });
+      open(ch).catch(cb);
+      // Leaves messages in the write buffer as the server closes the channel
+      c.once('unblocked', () => {
+        for (let i = 0; i < 3; i++) ch.sendMessage({ exchange: 'missing', routingKey: '' }, {}, Buffer.alloc(0));
+      });
+    }, (send, wait, cb) => {
+      channel_handshake(send, wait)
+        .then((ch) => {
+          send(defs.ConnectionUnblocked, {}, 0);
+          send(defs.ChannelClose, {
+            replyText: 'no exchange',
+            replyCode: defs.constants.NOT_FOUND,
+            classId: 0,
+            methodId: 0,
+          }, ch);
+        })
+        .then(async () => {
+          for (let i = 0; i < 3; i++) {
+            await wait(defs.BasicPublish)();
+            await wait(defs.BasicProperties)();
+          }
+          await wait(defs.ChannelCloseOk)();
+          await channel_handshake(send, wait);
+        })
+        .then(() => cb(), cb);
+    }));
+
     it('overlapping channel/server close', channelTest(
       (ch, cb, conn) => {
         const decrementLatch = latch(2, cb);
