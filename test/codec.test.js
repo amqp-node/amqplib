@@ -119,6 +119,35 @@ describe('Codec', () => {
     });
   });
 
+  describe('Values that are not plain objects', () => {
+    function roundtrip(value) {
+      const buffer = Buffer.alloc(256);
+      const size = codec.encodeTable(buffer, { n: value }, 0);
+      return codec.decodeFields(buffer.subarray(4, size)).n;
+    }
+
+    it('encodes a Uint8Array as a byte array, like a Buffer', () => {
+      assert.deepStrictEqual(roundtrip(new Uint8Array([1, 2, 3])), Buffer.from([1, 2, 3]));
+      const view = new Uint8Array(new Uint8Array([9, 1, 2, 3, 9]).buffer, 1, 3);
+      assert.deepStrictEqual(roundtrip(view), Buffer.from([1, 2, 3]));
+    });
+
+    it('throws for a Date instead of encoding it as an empty table', () => {
+      assert.throws(() => roundtrip(new Date(0)), { name: 'TypeError', message: /Date/ });
+    });
+
+    it('throws for a Map, Set or RegExp instead of encoding it as an empty table', () => {
+      assert.throws(() => roundtrip(new Map([['a', 1]])), { name: 'TypeError', message: /Map/ });
+      assert.throws(() => roundtrip(new Set([1])), { name: 'TypeError', message: /Set/ });
+      assert.throws(() => roundtrip(/x/), { name: 'TypeError', message: /RegExp/ });
+    });
+
+    it('throws for a nested Date', () => {
+      assert.throws(() => roundtrip({ when: new Date(0) }), { name: 'TypeError', message: /Date/ });
+      assert.throws(() => roundtrip([new Date(0)]), { name: 'TypeError', message: /Date/ });
+    });
+  });
+
   describe('Integers at the top of the 64-bit range', () => {
     const largestUInt64 = Buffer.from('ffffffffffffffff', 'hex');
     const largestInt64 = Buffer.from('7fffffffffffffff', 'hex');
@@ -534,7 +563,10 @@ describe('Codec', () => {
 
     it('throws when the value of an explicit table is not a table', () => {
       for (const value of [[1], null, 'text', 5, Buffer.alloc(1), undefined]) {
-        assert.throws(() => encode({ x: { '!': 'table', value } }), { name: 'TypeError', message: "The value of an explicit table must be a table" });
+        assert.throws(() => encode({ x: { '!': 'table', value } }), {
+          name: 'TypeError',
+          message: 'The value of an explicit table must be a table',
+        });
       }
     });
 
