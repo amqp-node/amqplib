@@ -4,6 +4,24 @@
 import * as amqp from '../index';
 import { Options, SocketOptions } from '../lib/properties';
 
+function testDeadLetterHeaders(headers: amqp.MessagePropertyHeaders, death: amqp.XDeath) {
+  const _reasons: amqp.XDeath['reason'][] = ['rejected', 'expired', 'maxlen', 'delivery_limit'];
+
+  const _lastQueue: string | undefined = headers['x-last-death-queue'];
+  const _lastReason: string | undefined = headers['x-last-death-reason'];
+  const _lastExchange: string | undefined = headers['x-last-death-exchange'];
+  // @ts-expect-error
+  const _lastQueueAsNumber: number | undefined = headers['x-last-death-queue'];
+  // @ts-expect-error
+  const _lastReasonAsNumber: number | undefined = headers['x-last-death-reason'];
+  // @ts-expect-error
+  const _lastExchangeAsNumber: number | undefined = headers['x-last-death-exchange'];
+
+  const _originalExpiration: string | undefined = death['original-expiration'];
+  // @ts-expect-error
+  const _originalExpirationAsNumber: number | undefined = death['original-expiration'];
+}
+
 async function testConnect() {
   // connect with string URL
   const conn1: amqp.ChannelModel = await amqp.connect('amqp://localhost');
