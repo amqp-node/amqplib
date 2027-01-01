@@ -260,7 +260,6 @@ function testRecovery() {
     if (err) return;
     const _ch: amqp.ConfirmChannel = ch;
   });
-  // These return the recovering connection itself. The channel only arrives in the callback.
   const _created: amqp.RecoveringConnection = conn1.createChannel(() => {});
   const _confirmCreated: amqp.RecoveringConnection = conn1.createConfirmChannel({ highWaterMark: 1 }, () => {});
 
