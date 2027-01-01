@@ -82,7 +82,6 @@ function bufferToArray(b) {
 }
 
 describe('Codec', () => {
-
   describe('Implicit encodings', () => {
     testCases.forEach(([name, val, expect]) => {
       it(name, () => {
@@ -120,31 +119,98 @@ describe('Codec', () => {
   });
 
   describe('Values that are not plain objects', () => {
+    const warnings = [];
+    process.on('warning', (warning) => warnings.push(warning));
+
     function roundtrip(value) {
       const buffer = Buffer.alloc(256);
       const size = codec.encodeTable(buffer, { n: value }, 0);
       return codec.decodeFields(buffer.subarray(4, size)).n;
     }
 
+    async function deprecationsFor(typeName) {
+      await new Promise(setImmediate);
+      return warnings.filter((warning) => warning.code === 'AMQPLIB_UNSUPPORTED_FIELD_VALUE' && warning.message.includes(` ${typeName} `));
+    }
+
     it('encodes a Uint8Array as a byte array, like a Buffer', () => {
       assert.deepStrictEqual(roundtrip(new Uint8Array([1, 2, 3])), Buffer.from([1, 2, 3]));
+    });
+
+    it('encodes only the bytes a Uint8Array covers', () => {
       const view = new Uint8Array(new Uint8Array([9, 1, 2, 3, 9]).buffer, 1, 3);
       assert.deepStrictEqual(roundtrip(view), Buffer.from([1, 2, 3]));
     });
 
-    it('throws for a Date instead of encoding it as an empty table', () => {
-      assert.throws(() => roundtrip(new Date(0)), { name: 'TypeError', message: /Date/ });
+    it('encodes an ArrayBuffer as a byte array', () => {
+      assert.deepStrictEqual(roundtrip(new Uint8Array([1, 2, 3]).buffer), Buffer.from([1, 2, 3]));
     });
 
-    it('throws for a Map, Set or RegExp instead of encoding it as an empty table', () => {
-      assert.throws(() => roundtrip(new Map([['a', 1]])), { name: 'TypeError', message: /Map/ });
-      assert.throws(() => roundtrip(new Set([1])), { name: 'TypeError', message: /Set/ });
-      assert.throws(() => roundtrip(/x/), { name: 'TypeError', message: /RegExp/ });
+    it('encodes a SharedArrayBuffer as a byte array', () => {
+      const shared = new SharedArrayBuffer(3);
+      new Uint8Array(shared).set([1, 2, 3]);
+      assert.deepStrictEqual(roundtrip(shared), Buffer.from([1, 2, 3]));
     });
 
-    it('throws for a nested Date', () => {
-      assert.throws(() => roundtrip({ when: new Date(0) }), { name: 'TypeError', message: /Date/ });
-      assert.throws(() => roundtrip([new Date(0)]), { name: 'TypeError', message: /Date/ });
+    it('encodes only the bytes a DataView covers', () => {
+      const view = new DataView(new Uint8Array([9, 1, 2, 3, 9]).buffer, 1, 3);
+      assert.deepStrictEqual(roundtrip(view), Buffer.from([1, 2, 3]));
+    });
+
+    it('encodes a Date as an ISO 8601 string', () => {
+      assert.strictEqual(roundtrip(new Date(Date.UTC(2027, 0, 1, 12, 30, 15, 250))), '2027-01-01T12:30:15.250Z');
+    });
+
+    it('encodes a Date nested in a table or an array', () => {
+      assert.deepStrictEqual(roundtrip({ when: new Date(0) }), { when: '1970-01-01T00:00:00.000Z' });
+      assert.deepStrictEqual(roundtrip([new Date(0)]), ['1970-01-01T00:00:00.000Z']);
+    });
+
+    it('still encodes an invalid Date as an empty table, and warns that it is deprecated', async () => {
+      assert.deepStrictEqual(roundtrip(new Date(Number.NaN)), {});
+      const [deprecation] = await deprecationsFor('invalid Date');
+      assert.strictEqual(deprecation.name, 'DeprecationWarning');
+      assert.match(deprecation.message, /will throw in the next major version/);
+    });
+
+    it('does not warn for a valid Date, a byte array or a plain table', async () => {
+      roundtrip(new Date(0));
+      roundtrip(new Uint8Array([1]));
+      roundtrip(Buffer.from([1]));
+      roundtrip({ nested: [1, 'two', null] });
+      await new Promise(setImmediate);
+      const unexpected = warnings.filter(
+        (warning) => !/invalid Date|Map|Set|RegExp|Int8Array|Uint16Array|Float64Array/.test(warning.message),
+      );
+      assert.deepStrictEqual(unexpected, []);
+    });
+
+    for (const [typeName, value] of [
+      ['Map', new Map([['a', 1]])],
+      ['Set', new Set([1])],
+      ['RegExp', /x/],
+    ]) {
+      it(`still encodes a ${typeName} as an empty table, and warns that it is deprecated`, async () => {
+        assert.deepStrictEqual(roundtrip(value), {});
+        assert.strictEqual((await deprecationsFor(typeName)).length, 1);
+      });
+    }
+
+    for (const [typeName, value] of [
+      ['Int8Array', new Int8Array([1, -2])],
+      ['Uint16Array', new Uint16Array([1, 2])],
+      ['Float64Array', new Float64Array([1, 2])],
+    ]) {
+      it(`still encodes a ${typeName} as a table of its elements, and warns that it is deprecated`, async () => {
+        assert.deepStrictEqual(roundtrip(value), { 0: value[0], 1: value[1] });
+        assert.strictEqual((await deprecationsFor(typeName)).length, 1);
+      });
+    }
+
+    it('warns once for each type however often it is encoded', async () => {
+      roundtrip(new Map());
+      roundtrip({ nested: new Map() });
+      assert.strictEqual((await deprecationsFor('Map')).length, 1);
     });
   });
 
