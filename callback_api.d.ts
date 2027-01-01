@@ -201,10 +201,10 @@ export interface RecoveringConnection extends events.EventEmitter {
   /** Invokes the callback once the first connection has been established */
   waitForConnect(callback: (err: Error, connection: RecoveringConnection) => void): void;
   close(callback?: (err: Error) => void): void;
-  createChannel(callback: (err: Error, channel: Channel) => void): Channel;
-  createChannel(options: ChannelOptions, callback: (err: Error, channel: Channel) => void): Channel;
-  createConfirmChannel(callback: (err: Error, confirmChannel: ConfirmChannel) => void): ConfirmChannel;
-  createConfirmChannel(options: ChannelOptions, callback: (err: Error, confirmChannel: ConfirmChannel) => void): ConfirmChannel;
+  createChannel(callback: (err: Error, channel: Channel) => void): this;
+  createChannel(options: ChannelOptions, callback: (err: Error, channel: Channel) => void): this;
+  createConfirmChannel(callback: (err: Error, confirmChannel: ConfirmChannel) => void): this;
+  createConfirmChannel(options: ChannelOptions, callback: (err: Error, confirmChannel: ConfirmChannel) => void): this;
   updateSecret(newSecret: Buffer, reason: string, callback?: (err: Error) => void): void;
 
   on(event: 'connect', listener: (model: Connection) => void): this;

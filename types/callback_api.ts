@@ -260,6 +260,9 @@ function testRecovery() {
     if (err) return;
     const _ch: amqp.ConfirmChannel = ch;
   });
+  const _created: amqp.RecoveringConnection = conn1.createChannel(() => {});
+  const _confirmCreated: amqp.RecoveringConnection = conn1.createConfirmChannel({ highWaterMark: 1 }, () => {});
+
   conn1.updateSecret(Buffer.from('secret'), 'rotation');
   conn1.close();
 
