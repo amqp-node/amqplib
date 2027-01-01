@@ -1,5 +1,6 @@
 const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert');
+const { once } = require('node:events');
 const defs = require('../lib/defs');
 const Connection = require('../lib/connection').Connection;
 const DEFAULT_MAX_FRAME_SIZE = require('../lib/connection').DEFAULT_MAX_FRAME_SIZE;
@@ -1020,6 +1021,33 @@ describe('Connection', () => {
         .then(() => send(defs.ConnectionOpenOk, { knownHosts: '' }))
         .then(cb, cb);
     }));
+  });
+
+  describe('Channel numbers', () => {
+    it('a channel waits for every earlier channel with its number to send its last frame', async () => {
+      const pair = socketPair();
+      const connection = new Connection(pair.client);
+      const written = [];
+      pair.server.on('data', (chunk) => written.push(chunk.toString()));
+
+      function openChannelSending(frames) {
+        const number = connection.freshChannel({ onBufferDrain() {} });
+        const buffer = connection.channels[number].buffer;
+        for (const frame of frames) buffer.write(Buffer.from(frame));
+        return { number, buffer };
+      }
+
+      const first = openChannelSending(['a', 'a', 'a']);
+      connection.releaseChannel(first.number);
+      const second = openChannelSending(['b', 'b', 'b']);
+      connection.releaseChannel(second.number);
+      await once(first.buffer, 'end');
+      const third = openChannelSending(['c']);
+
+      while (written.length < 7) await new Promise(setImmediate);
+      assert.deepEqual([first.number, first.number], [second.number, third.number]);
+      assert.equal(written.join(''), 'aaabbbc');
+    });
   });
 
 });

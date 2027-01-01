@@ -151,7 +151,6 @@ describe('Channel', () => {
         }).catch(cb);
       });
       open(ch).catch(cb);
-      // Leaves messages in the write buffer as the server closes the channel
       c.once('unblocked', () => {
         for (let i = 0; i < 3; i++) ch.sendMessage({ exchange: 'missing', routingKey: '' }, {}, Buffer.alloc(0));
       });
