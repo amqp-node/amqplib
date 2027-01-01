@@ -342,6 +342,42 @@ describe('Channel', () => {
           .then(cb);
     }));
 
+    it('RPC with an invalid field does not block the channel', channelTest((ch, cb) => {
+      open(ch)
+        .then(() => {
+          assert.throws(
+            () => ch._rpc(defs.BasicQos, { prefetchCount: '10' }, defs.BasicQosOk, cb),
+            /Field 'prefetchCount' is the wrong type/,
+          );
+          ch._rpc(defs.BasicQos, { prefetchCount: 10 }, defs.BasicQosOk, cb);
+        })
+        .catch(cb);
+    }, (send, wait, cb, ch) =>
+      wait(defs.BasicQos)()
+        .then(() => send(defs.BasicQosOk, {}, ch))
+        .then(cb),
+    ));
+
+    it('RPC with an invalid field is refused while another awaits its reply', channelTest((ch, cb) => {
+      const decrementLatch = latch(2, cb);
+      open(ch)
+        .then(() => {
+          ch._rpc(defs.BasicQos, { prefetchCount: 10 }, defs.BasicQosOk, decrementLatch);
+          assert.throws(
+            () => ch._rpc(defs.BasicQos, { prefetchCount: '10' }, defs.BasicQosOk, decrementLatch),
+            /Field 'prefetchCount' is the wrong type/,
+          );
+          ch._rpc(defs.BasicQos, { prefetchCount: 10 }, defs.BasicQosOk, decrementLatch);
+        })
+        .catch(cb);
+    }, (send, wait, cb, ch) =>
+      wait(defs.BasicQos)()
+        .then(() => send(defs.BasicQosOk, {}, ch))
+        .then(wait(defs.BasicQos))
+        .then(() => send(defs.BasicQosOk, {}, ch))
+        .then(cb),
+    ));
+
     it('Bad RPC', channelTest(
       (ch, cb) => {
         // We want to see the RPC rejected and the channel closed (with an error)
