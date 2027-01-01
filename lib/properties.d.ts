@@ -184,6 +184,9 @@ export interface MessagePropertyHeaders {
   'x-first-death-exchange'?: string;
   'x-first-death-queue'?: string;
   'x-first-death-reason'?: string;
+  'x-last-death-exchange'?: string;
+  'x-last-death-queue'?: string;
+  'x-last-death-reason'?: string;
   'x-death'?: XDeath[];
   [key: string]: any;
 }
@@ -197,7 +200,7 @@ export interface XDeath {
     value: number;
   };
   exchange: string;
-  'original-expiration'?: any;
+  'original-expiration'?: string;
   'routing-keys': string[];
 }
 
